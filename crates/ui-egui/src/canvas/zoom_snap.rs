@@ -6,9 +6,10 @@ use craft::pages::Fit;
 use craft::pages::ui::{GoTo, PlacedPage};
 use craft::platform::clipboard::ClipboardImage;
 use craft::print::ui::HostedPrint;
+use craft::ui::buttons::ToggleButton;
 use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
 use craft::ui::canvas_controls::TaskBar;
-use craft::ui::contract::Show as _;
+use craft::ui::contract::{Bind, Show as _};
 use craft::ui::primitives::Draw;
 use pdfcraft_render::{RenderConfig, RenderRequest, RequestKind, Tile};
 
@@ -23,10 +24,16 @@ pub enum AreaChoice {
     Print,
     /// Save the copied picture as a PNG file.
     Save,
+    /// Copy the same area again at this many pixels per inch (0 is automatic).
+    Resolution(u32),
 }
 
+/// The resolutions the bar under a copied area offers, in pixels per inch; 0 is automatic.
+const SNAPSHOT_PPI_CHOICES: [u32; 4] = [0, 150, 300, 600];
+
 /// The Snapshot tool, built per pass over the placed pages. A drag reports the page and the
-/// rectangle in page view points; a click with no drag, or under 2 points either way, reports nothing.
+/// rectangle in page view points; a click with no drag reports the whole page, and a drag under 2
+/// points either way reports nothing.
 pub(crate) struct SnapshotTool<'a> {
     placed: Vec<PlacedPage>,
     /// Per placed page: its unrotated view-space size.
@@ -65,16 +72,28 @@ impl CanvasTool for SnapshotTool<'_> {
 
     fn release(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) {
         self.drag.drag(pointer.pos);
-        let Some(scale) = self.drag.current().and_then(|(bounds, _)| self.placed.iter().find(|p| p.rect == bounds)).map(|p| p.scale as f32) else {
+        let Some((bounds, dragged)) = self.drag.current() else {
             self.drag.cancel();
             return;
         };
-        let Some((page, rect)) = self.drag.release(2.0 * scale) else { return };
-        let Some(placed) = self.placed.iter().find(|p| p.page == page) else { return };
+        let Some(placed) = self.placed.iter().find(|p| p.rect == bounds) else {
+            self.drag.cancel();
+            return;
+        };
+        let (page, scale) = (placed.page, placed.scale as f32);
+        let released = self.drag.release(2.0 * scale);
         let Some(size) = self.sizes.iter().find(|(p, _)| *p == page).map(|(_, s)| *s) else { return };
         let xf = PageXform::of(placed, self.rotation, size);
-        let (a, b) = (xf.screen_to_view(rect.left_top()), xf.screen_to_view(rect.right_bottom()));
-        self.done = Some((page, [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]));
+        let view_rect = match released {
+            Some((_, rect)) => {
+                let (a, b) = (xf.screen_to_view(rect.left_top()), xf.screen_to_view(rect.right_bottom()));
+                [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+            }
+            // A click, not a drag, takes the whole page.
+            None if dragged.width().max(dragged.height()) < 2.0 * scale => [0.0, 0.0, size.0, size.1],
+            None => return,
+        };
+        self.done = Some((page, view_rect));
     }
 
     fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<'_>) {
@@ -99,12 +118,13 @@ impl CanvasTool for SnapshotTool<'_> {
 }
 
 /// The fixed task bar under the kept area `area_pick` (page, view-space rect) with what can be done
-/// with it: the choice made this pass. The outline itself is the page body's (marching ants).
+/// with it, and the resolution `area_ppi` it was copied at: the choice made this pass. The outline itself is the page body's (marching ants).
 pub(crate) fn area_bar(
     ui: &mut egui::Ui,
     body: &craft::pages::ui::PageBody<'_>,
     placed: &[PlacedPage],
     area_pick: Option<(usize, [f32; 4])>,
+    area_ppi: u32,
     rotation: u16,
     page_size_of: impl Fn(usize) -> (f32, f32),
 ) -> Option<AreaChoice> {
@@ -120,6 +140,15 @@ pub(crate) fn area_bar(
         if craft::ui::buttons::Button::new(tl!("Save as image…")).show(ui).clicked() {
             choice = Some(AreaChoice::Save);
         }
+        // The picture's resolution; choosing another copies the area again.
+        for ppi in SNAPSHOT_PPI_CHOICES {
+            let mut on = area_ppi == ppi;
+            let label = if ppi == 0 { tl!("Auto resolution").to_string() } else { format!("{ppi} ppi") };
+            ToggleButton::new(label, Bind::bound(&mut on)).show(ui);
+            if on && area_ppi != ppi {
+                choice = Some(AreaChoice::Resolution(ppi));
+            }
+        }
     });
     choice
 }
@@ -134,7 +163,10 @@ impl PdfCraftApp {
         }
         match self.snapshot(ctx, index, page, view_rect) {
             Ok((w, h)) => {
-                self.views[index].session.area_pick = Some((page, view_rect));
+                let ppi = self.snapshot_ppi;
+                let session = &mut self.views[index].session;
+                session.area_pick = Some((page, view_rect));
+                session.area_ppi = ppi;
                 self.notify_fmt("The selected area has been copied ({w} × {h} pixels)", &[("w", &w.to_string()), ("h", &h.to_string())])
             }
             Err(e) => self.notify_fmt("Couldn't take the snapshot: {e}", &[("e", &e.to_string())]),
@@ -181,6 +213,13 @@ impl PdfCraftApp {
             None => view.fit = Fit::Width,
         }
         Ok(())
+    }
+
+    /// The bar under a copied area chose a resolution: it is the one to draw at from now on, and the
+    /// area is copied again at it.
+    pub fn retake_snapshot(&mut self, ctx: &egui::Context, index: usize, page: usize, view_rect: [f32; 4], ppi: u32) {
+        self.snapshot_ppi = ppi;
+        self.finish_marquee(ctx, index, (page, view_rect));
     }
 
     /// Print ▸ Selected area: the Print dialog for only `view_rect` (page view points, y down) of
@@ -250,7 +289,8 @@ impl PdfCraftApp {
     ) -> Result<(u32, u32, pdfcraft_render::Pixels), String> {
         let view = self.views.get(index).ok_or("no document")?;
         let doc = self.session.get(view.id).ok_or("no document")?;
-        let scale = snapshot_scale(view.render_scale(ctx.pixels_per_point()), view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
+        let scale =
+            snapshot_scale_at(self.snapshot_ppi, view.render_scale(ctx.pixels_per_point()), view_rect[2] - view_rect[0], view_rect[3] - view_rect[1]);
         let tile = Tile {
             x: (view_rect[0] * scale).floor().max(0.0) as u32,
             y: (view_rect[1] * scale).floor().max(0.0) as u32,
@@ -284,6 +324,16 @@ fn snapshot_scale(on_screen: f32, width: f32, height: f32) -> f32 {
     on_screen.max(SNAPSHOT_MIN_SCALE).min(SNAPSHOT_MAX_SIDE / width.max(height).max(1.0)).max(0.01)
 }
 
+/// The pixels per point to draw at when `ppi` pixels per inch were chosen (0 is automatic, see
+/// [`snapshot_scale`]); an area too large for one tile at that resolution comes out as fine as a
+/// tile allows.
+fn snapshot_scale_at(ppi: u32, on_screen: f32, width: f32, height: f32) -> f32 {
+    if ppi == 0 {
+        return snapshot_scale(on_screen, width, height);
+    }
+    (ppi as f32 / 72.0).min(SNAPSHOT_MAX_SIDE / width.max(height).max(1.0)).max(0.01)
+}
+
 /// The normalised bounds [u0, v0, u1, v1] of the pixels that aren't (near) white, if any.
 pub(crate) fn ink_bounds(w: usize, h: usize, rgba: &[u8]) -> Option<[f32; 4]> {
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
@@ -306,7 +356,16 @@ pub(crate) fn ink_bounds(w: usize, h: usize, rgba: &[u8]) -> Option<[f32; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SNAPSHOT_MAX_SIDE, SNAPSHOT_MIN_SCALE, snapshot_scale};
+    use super::{SNAPSHOT_MAX_SIDE, SNAPSHOT_MIN_SCALE, snapshot_scale, snapshot_scale_at};
+
+    #[test]
+    fn a_chosen_resolution_replaces_the_zoom_and_the_minimum() {
+        assert_eq!(snapshot_scale_at(0, 0.5, 100.0, 100.0), snapshot_scale(0.5, 100.0, 100.0), "automatic");
+        assert!(snapshot_scale_at(150, 8.0, 100.0, 100.0) < snapshot_scale_at(300, 0.5, 100.0, 100.0), "finer resolution, more pixels");
+        let scale = snapshot_scale_at(600, 1.0, 2000.0, 100.0);
+        assert!((2000.0 * scale).ceil() <= SNAPSHOT_MAX_SIDE + 1.0, "an area too large for a tile still fits one: {scale}");
+        assert!(snapshot_scale_at(300, f32::NAN, f32::NAN, f32::INFINITY) > 0.0);
+    }
 
     #[test]
     fn a_snapshot_is_drawn_at_the_finer_of_the_zoom_and_the_minimum() {

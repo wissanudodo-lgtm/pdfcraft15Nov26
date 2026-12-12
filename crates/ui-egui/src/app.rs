@@ -492,6 +492,7 @@ impl PdfCraftApp {
             object_clip_mark: Default::default(),
             last_snapshot: None,
             last_snapshot_of: None,
+            snapshot_ppi: 0,
             last_copied_image: None,
             last_copied_file: None,
             clipboard,

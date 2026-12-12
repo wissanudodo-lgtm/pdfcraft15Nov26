@@ -403,6 +403,8 @@ pub struct PageSession {
     /// Snapshot: the area just copied (page, view-space rect), kept with a small bar under it
     /// (Print area…, Save as image…).
     pub area_pick: Option<(usize, [f32; 4])>,
+    /// The resolution (`snapshot_ppi`) the area in `area_pick` was copied at, for the bar under it.
+    pub area_ppi: u32,
     /// Fill & Sign text being typed.
     pub fill_text: Option<crate::fill_sign::TypeBox>,
     /// The caret and selection in the Fill & Sign text being typed.
@@ -479,6 +481,7 @@ impl PageSession {
             camera_done: None,
             sign: Default::default(),
             area_pick: None,
+            area_ppi: 0,
             fill_text: None,
             fill_selection: Default::default(),
             signature_drag: Default::default(),
@@ -867,6 +870,7 @@ fn finish_sign_requests(
         match choice {
             crate::zoom_snap::AreaChoice::Print => app.open_print_area(page, area),
             crate::zoom_snap::AreaChoice::Save => app.save_snapshot_image(ctx, index, page, area),
+            crate::zoom_snap::AreaChoice::Resolution(ppi) => app.retake_snapshot(ctx, index, page, area, ppi),
         }
     }
     // A signature rectangle was drawn, or an empty signature field clicked.
@@ -1627,8 +1631,9 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     }
     if cx.chosen == QuickTool::Snapshot {
         let sizes = cx.sizes;
-        out.area_choice =
-            crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
+        out.area_choice = crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, session.area_ppi, cx.rotation, |page| {
+            sizes.get(page).copied().unwrap_or_default()
+        });
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
         out.copy_selected =
