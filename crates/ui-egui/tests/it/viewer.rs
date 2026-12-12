@@ -1205,15 +1205,18 @@ fn marquee_zoom_and_snapshot() {
 /// A click takes the whole page, even when the hand moves a little between press and release.
 #[test]
 fn a_snapshot_click_takes_more_than_a_dragged_area() {
-    let mut h = harness();
-    let i = h.state().active.unwrap();
-    let r = h.state().views[i].page_screen_rect(0).expect("on screen");
-    let from = r.center();
-    assert!(h.execute("edit.snapshot"));
-    drag(&mut h, from, from + egui::vec2(3.0, 2.0));
-    let (w, hgt, _) = h.state().last_snapshot.clone().expect("a click takes a snapshot");
-    drag(&mut h, from, from + egui::vec2(40.0, 40.0));
-    let (w2, hgt2, _) = h.state().last_snapshot.clone().expect("a drag takes a snapshot");
+    // One snapshot per document view: the area a snapshot keeps would catch the next press.
+    let taken = |by: egui::Vec2| {
+        let mut h = harness();
+        let i = h.state().active.unwrap();
+        let from = h.state().views[i].page_screen_rect(0).expect("on screen").center();
+        assert!(h.execute("edit.snapshot"));
+        drag(&mut h, from, from + by);
+        let (w, hgt, _) = h.state().last_snapshot.clone().expect("a snapshot");
+        (w, hgt)
+    };
+    let (w, hgt) = taken(egui::vec2(3.0, 2.0));
+    let (w2, hgt2) = taken(egui::vec2(40.0, 40.0));
     assert!(w > w2 && hgt > hgt2, "the page {w} × {hgt} is larger than the area {w2} × {hgt2}");
 }
 
