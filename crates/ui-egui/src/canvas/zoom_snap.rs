@@ -132,18 +132,22 @@ impl CanvasTool for SnapshotTool<'_> {
 }
 
 /// The fixed task bar under the kept area `area_pick` (page, view-space rect) with what can be done
-/// with it: the choice made this pass. The outline itself is the page body's (marching ants).
+/// with it, and the resolution `area_ppi` it was copied at: the choice made this pass. Only one Snapshot bar is
+/// open in a pass, so [`resolution_bar`] stands in while no area is kept. The outline itself is the page body's (marching ants).
 pub(crate) fn area_bar(
     ui: &mut egui::Ui,
     body: &craft::pages::ui::PageBody<'_>,
     placed: &[PlacedPage],
     area_pick: Option<(usize, [f32; 4])>,
+    area_ppi: u32,
     rotation: u16,
     page_size_of: impl Fn(usize) -> (f32, f32),
 ) -> Option<AreaChoice> {
     let (page, area) = area_pick?;
     let placed = placed.iter().find(|p| p.page == page)?;
     let screen = PageXform::of(placed, rotation, page_size_of(page)).view_rect(area);
+    // A whole page reaches past the window: the bar hangs under what shows of it.
+    let screen = if screen.intersects(body.rect) { screen.intersect(body.rect) } else { screen };
     let anchor = [screen.left_top(), screen.right_top(), screen.right_bottom(), screen.left_bottom()].map(|p| body.view.to_doc(p));
     let mut choice = None;
     TaskBar::fixed(tl!("Snapshot area"), &anchor).show(ui, body.rect, |ui, _cx| {
@@ -153,6 +157,7 @@ pub(crate) fn area_bar(
         if craft::ui::buttons::Button::new(tl!("Save as image…")).show(ui).clicked() {
             choice = Some(AreaChoice::Save);
         }
+        resolution_buttons(ui, area_ppi, &mut choice);
     });
     choice
 }
@@ -163,20 +168,25 @@ pub(crate) fn resolution_bar(ui: &mut egui::Ui, body: &craft::pages::ui::PageBod
     let top = body.view.to_doc(body.rect.center_top() + egui::vec2(0.0, 8.0));
     let mut choice = None;
     TaskBar::fixed(tl!("Snapshot resolution"), &[top; 4]).show(ui, body.rect, |ui, _cx| {
-        for ppi in SNAPSHOT_PPI_CHOICES {
-            let mut on = current == ppi;
-            let label = match ppi {
-                SNAPSHOT_AUTO => tl!("Auto resolution").to_string(),
-                SNAPSHOT_FOLLOW_ZOOM => tl!("Resolution follows zoom").to_string(),
-                _ => format!("{ppi} ppi"),
-            };
-            ToggleButton::new(label, Bind::bound(&mut on)).show(ui);
-            if on && current != ppi {
-                choice = Some(AreaChoice::Resolution(ppi));
-            }
-        }
+        resolution_buttons(ui, current, &mut choice);
     });
     choice
+}
+
+/// The resolution toggles, shared by both bars; `choice` gets the one picked.
+fn resolution_buttons(ui: &mut egui::Ui, current: u32, choice: &mut Option<AreaChoice>) {
+    for ppi in SNAPSHOT_PPI_CHOICES {
+        let mut on = current == ppi;
+        let label = match ppi {
+            SNAPSHOT_AUTO => tl!("Auto resolution").to_string(),
+            SNAPSHOT_FOLLOW_ZOOM => tl!("Resolution follows zoom").to_string(),
+            _ => format!("{ppi} ppi"),
+        };
+        ToggleButton::new(label, Bind::bound(&mut on)).show(ui);
+        if on && current != ppi {
+            *choice = Some(AreaChoice::Resolution(ppi));
+        }
+    }
 }
 
 impl PdfCraftApp {

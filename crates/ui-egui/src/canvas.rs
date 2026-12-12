@@ -1642,9 +1642,14 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     }
     if cx.chosen == QuickTool::Snapshot {
         let sizes = cx.sizes;
-        out.area_choice =
-            crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
-        out.area_choice = out.area_choice.or_else(|| crate::zoom_snap::resolution_bar(ui, body, session.area_ppi));
+        // One Snapshot bar a pass: the area's while one is kept, else the resolution's.
+        out.area_choice = if session.area_pick.is_some() {
+            crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, session.area_ppi, cx.rotation, |page| {
+                sizes.get(page).copied().unwrap_or_default()
+            })
+        } else {
+            crate::zoom_snap::resolution_bar(ui, body, session.area_ppi)
+        };
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
         out.copy_selected =
