@@ -29,6 +29,9 @@ pub enum AreaChoice {
     Resolution(u32),
 }
 
+/// The room, in screen points, the area bar needs under its anchor to stay inside the window.
+const AREA_BAR_ROOM: f32 = 64.0;
+
 /// How far, in screen points, the pointer may move between press and release and still be a click.
 const CLICK_SLOP: f32 = 6.0;
 
@@ -149,6 +152,14 @@ pub(crate) fn area_bar(
     let screen = PageXform::of(placed, rotation, page_size_of(page)).view_rect(area);
     // A whole page reaches past the window: the bar hangs under what shows of it.
     let screen = if screen.intersects(body.rect) { screen.intersect(body.rect) } else { screen };
+    // The bar hangs under the area: an area that runs to the window's foot leaves it no room, so the anchor
+    // stops short of the foot by the bar's height.
+    let foot = body.rect.bottom() - AREA_BAR_ROOM;
+    let screen = if screen.bottom() > foot {
+        egui::Rect::from_min_max(egui::pos2(screen.left(), screen.top().min(foot)), egui::pos2(screen.right(), foot))
+    } else {
+        screen
+    };
     let anchor = [screen.left_top(), screen.right_top(), screen.right_bottom(), screen.left_bottom()].map(|p| body.view.to_doc(p));
     let mut choice = None;
     TaskBar::fixed(tl!("Snapshot area"), &anchor).show(ui, body.rect, |ui, _cx| {
