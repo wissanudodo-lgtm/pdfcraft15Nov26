@@ -1,5 +1,6 @@
 //! Edit ▸ Take a Snapshot (drag a rectangle to copy that area as an image) and Fit Visible.
 
+use craft::behavior::overlay::Align;
 use craft::behavior::{CancelReason, Cursor, CursorIcon};
 use craft::host::PickRequest;
 use craft::pages::Fit;
@@ -162,12 +163,11 @@ pub(crate) fn area_bar(
     choice
 }
 
-/// The bar at the top of the pages while Snapshot is the tool: the resolution the next picture is
+/// The bar at the pages' edge while Snapshot is the tool: the resolution the next picture is
 /// drawn at, `current` now. The choice made this pass, if it changed.
 pub(crate) fn resolution_bar(ui: &mut egui::Ui, body: &craft::pages::ui::PageBody<'_>, current: u32) -> Option<AreaChoice> {
-    let top = body.view.to_doc(body.rect.center_top() + egui::vec2(0.0, 8.0));
     let mut choice = None;
-    TaskBar::fixed(tl!("Snapshot resolution"), &[top; 4]).show(ui, body.rect, |ui, _cx| {
+    TaskBar::at_edge(tl!("Snapshot resolution"), Align::End).show(ui, body.rect, |ui, _cx| {
         resolution_buttons(ui, current, &mut choice);
     });
     choice
