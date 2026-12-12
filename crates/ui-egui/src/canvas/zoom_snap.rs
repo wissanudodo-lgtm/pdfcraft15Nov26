@@ -28,6 +28,9 @@ pub enum AreaChoice {
     Resolution(u32),
 }
 
+/// How far, in screen points, the pointer may move between press and release and still be a click.
+const CLICK_SLOP: f32 = 6.0;
+
 /// The resolutions the bar under a copied area offers, in pixels per inch; 0 is automatic.
 const SNAPSHOT_PPI_CHOICES: [u32; 4] = [0, 150, 300, 600];
 
@@ -81,7 +84,14 @@ impl CanvasTool for SnapshotTool<'_> {
             return;
         };
         let (page, scale) = (placed.page, placed.scale as f32);
-        let released = self.drag.release(2.0 * scale);
+        // A hand that moved a few points while clicking still clicked: under the slop it is no drag.
+        let clicked = dragged.width().max(dragged.height()) < CLICK_SLOP;
+        let released = if clicked {
+            self.drag.cancel();
+            None
+        } else {
+            self.drag.release(2.0 * scale)
+        };
         let Some(size) = self.sizes.iter().find(|(p, _)| *p == page).map(|(_, s)| *s) else { return };
         let xf = PageXform::of(placed, self.rotation, size);
         let view_rect = match released {
@@ -90,7 +100,7 @@ impl CanvasTool for SnapshotTool<'_> {
                 [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
             }
             // A click, not a drag, takes the whole page.
-            None if dragged.width().max(dragged.height()) < 2.0 * scale => [0.0, 0.0, size.0, size.1],
+            None if clicked => [0.0, 0.0, size.0, size.1],
             None => return,
         };
         self.done = Some((page, view_rect));

@@ -1202,6 +1202,21 @@ fn marquee_zoom_and_snapshot() {
     assert!(px.as_chunks::<4>().0.iter().any(|p| p[0] < 100), "the text is in it");
 }
 
+/// A click takes the whole page, even when the hand moves a little between press and release.
+#[test]
+fn a_snapshot_click_takes_more_than_a_dragged_area() {
+    let mut h = harness();
+    let i = h.state().active.unwrap();
+    let r = h.state().views[i].page_screen_rect(0).expect("on screen");
+    let from = r.center();
+    assert!(h.execute("edit.snapshot"));
+    drag(&mut h, from, from + egui::vec2(3.0, 2.0));
+    let (w, hgt, _) = h.state().last_snapshot.clone().expect("a click takes a snapshot");
+    drag(&mut h, from, from + egui::vec2(40.0, 40.0));
+    let (w2, hgt2, _) = h.state().last_snapshot.clone().expect("a drag takes a snapshot");
+    assert!(w > w2 && hgt > hgt2, "the page {w} × {hgt} is larger than the area {w2} × {hgt2}");
+}
+
 /// Print a selected area: the area Snapshot copied stays outlined with a small menu under it;
 /// Print area… opens Print on just that area (Fit to paper), and Save as image… writes a PNG.
 #[test]
