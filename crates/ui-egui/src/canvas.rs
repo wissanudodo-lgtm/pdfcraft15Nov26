@@ -864,13 +864,24 @@ fn finish_sign_requests(
             v.session.area_pick = None;
         }
     }
-    if let Some(choice) = area_choice
+    // The resolution applies to the next picture even when no area is kept; a kept one is copied again.
+    if let Some(crate::zoom_snap::AreaChoice::Resolution(ppi)) = area_choice {
+        match app.views[index].session.area_pick {
+            Some((page, area)) => app.retake_snapshot(ctx, index, page, area, ppi),
+            None => {
+                app.snapshot_ppi = ppi;
+                for v in &mut app.views {
+                    v.session.area_ppi = ppi;
+                }
+            }
+        }
+    } else if let Some(choice) = area_choice
         && let Some((page, area)) = app.views[index].session.area_pick
     {
         match choice {
             crate::zoom_snap::AreaChoice::Print => app.open_print_area(page, area),
             crate::zoom_snap::AreaChoice::Save => app.save_snapshot_image(ctx, index, page, area),
-            crate::zoom_snap::AreaChoice::Resolution(ppi) => app.retake_snapshot(ctx, index, page, area, ppi),
+            crate::zoom_snap::AreaChoice::Resolution(_) => {}
         }
     }
     // A signature rectangle was drawn, or an empty signature field clicked.
@@ -1631,9 +1642,9 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     }
     if cx.chosen == QuickTool::Snapshot {
         let sizes = cx.sizes;
-        out.area_choice = crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, session.area_ppi, cx.rotation, |page| {
-            sizes.get(page).copied().unwrap_or_default()
-        });
+        out.area_choice =
+            crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
+        out.area_choice = out.area_choice.or_else(|| crate::zoom_snap::resolution_bar(ui, body, session.area_ppi));
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
         out.copy_selected =
